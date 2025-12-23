@@ -1,0 +1,653 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>星際靶心練習遊戲</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;700&display=swap');
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #0d1117; /* Dark background for space theme */
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            height: 100vh;
+            margin: 0;
+            overflow: hidden;
+            color: #ffffff;
+        }
+        #game-container {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            background-color: #161b22;
+            padding: 20px;
+            border-radius: 12px;
+            box-shadow: 0 0 30px rgba(0, 255, 255, 0.5);
+            max-width: 90vw;
+            width: 500px;
+        }
+        canvas {
+            background-color: #010409;
+            border: 2px solid #30363d;
+            border-radius: 8px;
+            box-shadow: inset 0 0 10px rgba(0, 255, 255, 0.2);
+            /* 允許觸摸瞄準，但 movement button 會處理移動 */
+            touch-action: pan-y; 
+        }
+        .info-panel {
+            width: 100%;
+            display: flex;
+            justify-content: space-between;
+            margin-bottom: 10px;
+            font-size: 1.25rem;
+            font-weight: bold;
+            color: #58a6ff;
+        }
+        .start-screen, .game-over-screen {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: rgba(0, 0, 0, 0.9);
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            border-radius: 8px;
+            z-index: 100;
+            color: #ffffff;
+            text-align: center;
+        }
+        .button {
+            padding: 10px 20px;
+            margin-top: 20px;
+            border-radius: 8px;
+            font-weight: bold;
+            cursor: pointer;
+            transition: all 0.2s;
+            background-color: #238636;
+            color: white;
+            border: none;
+            box-shadow: 0 4px #1a6f2b;
+        }
+        .button:hover {
+            background-color: #2ea043;
+            box-shadow: 0 2px #1a6f2b;
+            transform: translateY(2px);
+        }
+        .button:active {
+            box-shadow: none;
+            transform: translateY(4px);
+        }
+
+        /* 虛擬移動按鈕樣式 */
+        .movement-button {
+            padding: 10px;
+            border-radius: 50%;
+            background-color: #30363d;
+            color: #58a6ff;
+            border: 2px solid #58a6ff;
+            transition: background-color 0.1s, transform 0.1s;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            width: 60px; /* Make them large for touch */
+            height: 60px;
+            cursor: pointer;
+            box-shadow: 0 4px #1f2328;
+            user-select: none; /* Prevent text selection on touch */
+        }
+        .movement-button:hover {
+            background-color: #58a6ff;
+            color: #161b22;
+        }
+        .movement-button:active {
+            box-shadow: 0 1px #1f2328;
+            transform: translateY(3px);
+        }
+    </style>
+</head>
+<body>
+
+<div id="game-container">
+    <h1 class="text-3xl font-extrabold mb-4 text-white">星際靶心遊戲</h1>
+    <div class="info-panel">
+        <div>分數: <span id="score">0</span></div>
+        <div>生命: <span id="lives">3</span></div>
+    </div>
+    <canvas id="gameCanvas"></canvas>
+    
+    <!-- 虛擬移動控制器 (Virtual Controls) -->
+    <div id="controls" class="flex justify-center mt-4 w-full space-x-16">
+        <button id="moveLeft" class="movement-button">
+            <!-- SVG for Left Arrow -->
+            <svg fill="none" stroke="currentColor" viewBox="0 0 24 24" class="w-8 h-8">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 19l-7-7 7-7"></path>
+            </svg>
+        </button>
+        <button id="moveRight" class="movement-button">
+            <!-- SVG for Right Arrow -->
+            <svg fill="none" stroke="currentColor" viewBox="0 0 24 24" class="w-8 h-8">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"></path>
+            </svg>
+        </button>
+    </div>
+</div>
+
+<!-- Start Screen -->
+<div id="startScreen" class="start-screen">
+    <h2 class="text-5xl mb-4 text-green-400">準備開始</h2>
+    <p class="text-xl mb-2">點擊或觸摸畫面上方以發射雷射！</p>
+    <p class="text-xl mb-6">使用 A/D 鍵或【方向左右鍵】移動，或點擊下方按鈕。</p>
+    <p class="text-lg mb-8">目標: 擊中所有從上方掉落的目標，避免讓它們到達底部。</p>
+    <button id="startButton" class="button">開始遊戲</button>
+</div>
+
+<!-- Game Over Screen -->
+<div id="gameOverScreen" class="game-over-screen hidden">
+    <h2 class="text-5xl mb-4 text-red-400">遊戲結束!</h2>
+    <p class="text-3xl mb-4">最終分數: <span id="finalScore">0</span></p>
+    <button id="restartButton" class="button">重新開始</button>
+</div>
+
+<script>
+    // --- Firebase Global Variables Setup (Mandatory Check) ---
+    const appId = typeof __app_id !== 'undefined' ? __app_id : 'default-app-id';
+    const firebaseConfig = typeof __firebase_config !== 'undefined' ? JSON.parse(__firebase_config) : null;
+    const initialAuthToken = typeof __initial_auth_token !== 'undefined' ? __initial_auth_token : null;
+
+    const canvas = document.getElementById('gameCanvas');
+    const ctx = canvas.getContext('2d');
+    const scoreDisplay = document.getElementById('score');
+    const livesDisplay = document.getElementById('lives');
+    const startScreen = document.getElementById('startScreen');
+    const gameOverScreen = document.getElementById('gameOverScreen');
+    const finalScoreDisplay = document.getElementById('finalScore');
+    const startButton = document.getElementById('startButton');
+    const restartButton = document.getElementById('restartButton');
+    const moveLeftButton = document.getElementById('moveLeft');
+    const moveRightButton = document.getElementById('moveRight');
+
+    // Canvas size setup (responsive within the container)
+    const CANVAS_WIDTH = 400;
+    const CANVAS_HEIGHT = 600;
+    canvas.width = CANVAS_WIDTH;
+    canvas.height = CANVAS_HEIGHT;
+
+    // --- Game State ---
+    let score = 0;
+    let lives = 3;
+    let projectiles = [];
+    let targets = [];
+    let gameLoopId;
+    let isGameRunning = false;
+    let lastSpawnTime = 0;
+    let spawnInterval = 1000; // milliseconds
+
+    // --- Player Movement State ---
+    const playerSpeed = 3;
+    let moveLeft = false;
+    let moveRight = false;
+
+
+    // --- Utility Functions ---
+
+    /**
+     * 計算兩點之間的距離
+     * @param {number} x1 
+     * @param {number} y1 
+     * @param {number} x2 
+     * @param {number} y2 
+     * @returns {number} 距離
+     */
+    function getDistance(x1, y1, x2, y2) {
+        return Math.sqrt(Math.pow(x2 - x1, 2) + Math.pow(y2 - y1, 2));
+    }
+
+    // --- Game Objects ---
+
+    /**
+     * 玩家炮塔 (Player Cannon)
+     */
+    class Player {
+        constructor(x, y, radius, color) {
+            this.x = x;
+            this.y = y;
+            this.radius = radius;
+            this.color = color;
+            this.aimAngle = -Math.PI / 2; // 預設向上
+        }
+
+        draw() {
+            // 繪製炮塔基座
+            ctx.fillStyle = this.color;
+            ctx.beginPath();
+            ctx.arc(this.x, this.y, this.radius, 0, Math.PI * 2);
+            ctx.fill();
+
+            // 繪製炮管
+            const barrelLength = 30;
+            const barrelWidth = 6;
+            const endX = this.x + Math.cos(this.aimAngle) * barrelLength;
+            const endY = this.y + Math.sin(this.aimAngle) * barrelLength;
+
+            ctx.strokeStyle = '#58a6ff'; // Blue glow
+            ctx.lineWidth = barrelWidth;
+            ctx.lineCap = 'round';
+            ctx.beginPath();
+            ctx.moveTo(this.x, this.y);
+            ctx.lineTo(endX, endY);
+            ctx.stroke();
+        }
+
+        updateAim(mouseX, mouseY) {
+            // 計算炮塔瞄準角度
+            this.aimAngle = Math.atan2(mouseY - this.y, mouseX - this.x);
+        }
+    }
+
+    /**
+     * 投射物 (Projectile - Laser)
+     */
+    class Projectile {
+        constructor(x, y, radius, color, velocity) {
+            this.x = x;
+            this.y = y;
+            this.radius = radius;
+            this.color = color;
+            this.velocity = velocity;
+        }
+
+        draw() {
+            ctx.fillStyle = this.color;
+            ctx.beginPath();
+            ctx.arc(this.x, this.y, this.radius, 0, Math.PI * 2);
+            ctx.fill();
+        }
+
+        update() {
+            this.x = this.x + this.velocity.x;
+            this.y = this.y + this.velocity.y;
+        }
+    }
+
+    /**
+     * 目標 (Target)
+     */
+    class Target {
+        constructor(x, y, radius, color, velocity) {
+            this.x = x;
+            this.y = y;
+            this.radius = radius;
+            this.color = color;
+            this.velocity = velocity;
+        }
+
+        draw() {
+            ctx.fillStyle = this.color;
+            ctx.beginPath();
+            ctx.arc(this.x, this.y, this.radius, 0, Math.PI * 2);
+            ctx.fill();
+            // 簡單的邊框讓目標更明顯
+            ctx.strokeStyle = 'white';
+            ctx.lineWidth = 2;
+            ctx.stroke();
+        }
+
+        update() {
+            this.y = this.y + this.velocity.y;
+        }
+    }
+
+    // --- Game Initialization ---
+    let player = new Player(CANVAS_WIDTH / 2, CANVAS_HEIGHT - 20, 15, '#c9d1d9');
+
+    // --- Game Logic Functions ---
+
+    /**
+     * 更新分數顯示
+     */
+    function updateScoreDisplay() {
+        scoreDisplay.textContent = score;
+    }
+
+    /**
+     * 更新生命值顯示
+     */
+    function updateLivesDisplay() {
+        livesDisplay.textContent = lives;
+    }
+
+    /**
+     * 射擊動作
+     * @param {number} mouseX 點擊的 X 座標
+     * @param {number} mouseY 點擊的 Y 座標
+     */
+    function shoot(mouseX, mouseY) {
+        if (!isGameRunning) return;
+
+        // 計算射擊方向
+        const angle = Math.atan2(mouseY - player.y, mouseX - player.x);
+        const speed = 5; // 投射物速度
+
+        const velocity = {
+            x: Math.cos(angle) * speed,
+            y: Math.sin(angle) * speed
+        };
+
+        const projectile = new Projectile(
+            player.x + Math.cos(angle) * (player.radius + 5), // 從炮管末端發射
+            player.y + Math.sin(angle) * (player.radius + 5),
+            3,
+            '#ff0077', // 亮粉色雷射
+            velocity
+        );
+        projectiles.push(projectile);
+    }
+
+    /**
+     * 生成新的目標
+     */
+    function spawnTargets() {
+        // 隨機生成目標的屬性
+        const radius = Math.random() * (15 - 5) + 5;
+        const x = Math.random() * (CANVAS_WIDTH - radius * 2) + radius;
+        const y = -radius; // 從畫布上方開始
+        const color = `hsl(${Math.random() * 360}, 50%, 70%)`;
+        const speed = Math.random() * 1.5 + 0.5; // 隨機速度
+
+        const target = new Target(x, y, radius, color, { x: 0, y: speed });
+        targets.push(target);
+
+        // 隨分數提高難度 (縮短生成間隔)
+        spawnInterval = Math.max(300, 1000 - score * 5);
+    }
+
+    /**
+     * 遊戲主迴圈
+     */
+    function animate(timestamp) {
+        gameLoopId = requestAnimationFrame(animate);
+
+        // 清除畫布
+        ctx.fillStyle = 'rgba(1, 4, 9, 0.2)'; // 輕微的殘影效果
+        ctx.fillRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
+
+        // --- Player Movement Logic ---
+        if (moveLeft) {
+            player.x -= playerSpeed;
+        }
+        if (moveRight) {
+            player.x += playerSpeed;
+        }
+
+        // 保持玩家在邊界內
+        player.x = Math.max(player.radius, Math.min(CANVAS_WIDTH - player.radius, player.x));
+
+
+        // 讓玩家炮管追蹤滑鼠/觸摸點 (注意：這裡使用了一個假定瞄準點，因為實際的點擊位置是射擊點)
+        // 為了讓瞄準更具反應性，我們使用一個固定高度的點作為瞄準目標
+        const currentAimX = player.x + Math.cos(player.aimAngle) * 100;
+        const currentAimY = player.y + Math.sin(player.aimAngle) * 100;
+        player.updateAim(currentAimX, currentAimY); // 保持瞄準方向不變，除非點擊
+        player.draw();
+
+        // 1. 生成目標
+        if (timestamp - lastSpawnTime > spawnInterval) {
+            spawnTargets();
+            lastSpawnTime = timestamp;
+        }
+
+        // 2. 更新和繪製投射物
+        projectiles.forEach((projectile, index) => {
+            projectile.update();
+            projectile.draw();
+
+            // 移除超出畫布的投射物
+            if (projectile.x < 0 || projectile.x > CANVAS_WIDTH || projectile.y < 0 || projectile.y > CANVAS_HEIGHT) {
+                setTimeout(() => {
+                    projectiles.splice(index, 1);
+                }, 0);
+            }
+        });
+
+        // 3. 更新和繪製目標
+        targets.forEach((target, targetIndex) => {
+            target.update();
+            target.draw();
+
+            // 檢查目標是否到達底部 (失敗判定)
+            if (target.y + target.radius > CANVAS_HEIGHT) {
+                // 目標逃脫
+                setTimeout(() => {
+                    targets.splice(targetIndex, 1);
+                    lives--;
+                    updateLivesDisplay();
+                    if (lives <= 0) {
+                        gameOver();
+                    }
+                }, 0);
+            }
+
+            // 4. 碰撞偵測 (投射物 <-> 目標)
+            projectiles.forEach((projectile, projectileIndex) => {
+                const distance = getDistance(projectile.x, projectile.y, target.x, target.y);
+
+                if (distance - target.radius - projectile.radius < 1) {
+                    // 發生碰撞！
+                    score += 10;
+                    updateScoreDisplay();
+
+                    // 移除投射物和目標
+                    setTimeout(() => {
+                        targets.splice(targetIndex, 1);
+                        projectiles.splice(projectileIndex, 1);
+                    }, 0);
+                }
+            });
+        });
+    }
+
+    /**
+     * 處理滑鼠移動/觸摸移動，更新炮塔瞄準
+     */
+    function handleMouseMove(event) {
+        if (!isGameRunning) return;
+        
+        // 獲取相對於 Canvas 的鼠標/觸摸位置
+        const rect = canvas.getBoundingClientRect();
+        let clientX, clientY;
+
+        if (event.touches && event.touches.length > 0) {
+            // 觸摸事件
+            clientX = event.touches[0].clientX;
+            clientY = event.touches[0].clientY;
+        } else {
+            // 滑鼠事件
+            clientX = event.clientX;
+            clientY = event.clientY;
+        }
+
+        const mouseX = clientX - rect.left;
+        const mouseY = clientY - rect.top;
+
+        // 只有當點擊/移動位置在炮塔上方時才更新瞄準
+        if (mouseY < player.y) {
+             player.updateAim(mouseX, mouseY);
+        }
+    }
+
+    /**
+     * 處理點擊/觸摸事件，進行射擊
+     */
+    function handleClick(event) {
+        if (!isGameRunning) return;
+
+        // 獲取相對於 Canvas 的鼠標/觸摸位置
+        const rect = canvas.getBoundingClientRect();
+        let clientX, clientY;
+
+        if (event.touches && event.touches.length > 0) {
+            // 觸摸事件
+            clientX = event.touches[0].clientX;
+            clientY = event.touches[0].clientY;
+        } else {
+            // 滑鼠事件
+            clientX = event.clientX;
+            clientY = event.clientY;
+        }
+
+        const mouseX = clientX - rect.left;
+        const mouseY = clientY - rect.top;
+        
+        // 只有點擊在畫布中上部分才發射（避免點擊按鈕區塊也觸發射擊）
+        if (mouseY < CANVAS_HEIGHT - 60) {
+            player.updateAim(mouseX, mouseY); // 點擊時強制瞄準點
+            shoot(mouseX, mouseY);
+        }
+    }
+
+
+    /**
+     * 重設所有遊戲狀態並開始遊戲
+     */
+    function startGame() {
+        startScreen.classList.add('hidden');
+        gameOverScreen.classList.add('hidden');
+        
+        score = 0;
+        lives = 3;
+        projectiles = [];
+        targets = [];
+        spawnInterval = 1000;
+        lastSpawnTime = 0;
+        isGameRunning = true;
+        
+        updateScoreDisplay();
+        updateLivesDisplay();
+
+        // 確保在開始前清除可能存在的舊迴圈
+        if (gameLoopId) {
+            cancelAnimationFrame(gameLoopId);
+        }
+        
+        // 開始遊戲迴圈
+        animate(0); 
+    }
+
+    /**
+     * 遊戲結束
+     */
+    function gameOver() {
+        isGameRunning = false;
+        cancelAnimationFrame(gameLoopId);
+        finalScoreDisplay.textContent = score;
+        gameOverScreen.classList.remove('hidden');
+    }
+
+    // --- Input Handlers (Keyboard) ---
+    document.addEventListener('keydown', (e) => {
+        if (!isGameRunning) return;
+        
+        // 左右移動：使用 A/D 或 方向鍵 Left/Right
+        if (e.key === 'a' || e.key === 'A' || e.key === 'ArrowLeft') {
+            moveLeft = true;
+        } else if (e.key === 'd' || e.key === 'D' || e.key === 'ArrowRight') {
+            moveRight = true;
+        }
+        
+        // 忽略 上/下 方向鍵 (因為炮塔只在水平移動)
+    });
+
+    document.addEventListener('keyup', (e) => {
+        if (!isGameRunning) return;
+
+        // 停止左右移動：使用 A/D 或 方向鍵 Left/Right
+        if (e.key === 'a' || e.key === 'A' || e.key === 'ArrowLeft') {
+            moveLeft = false;
+        } else if (e.key === 'd' || e.key === 'D' || e.key === 'ArrowRight') {
+            moveRight = false;
+        }
+    });
+
+    // --- Input Handlers (Virtual Buttons) ---
+
+    const startMove = (direction) => {
+        if (!isGameRunning) return;
+        if (direction === 'left') moveLeft = true;
+        if (direction === 'right') moveRight = true;
+    };
+
+    const stopMove = (direction) => {
+        if (!isGameRunning) return;
+        if (direction === 'left') moveLeft = false;
+        if (direction === 'right') moveRight = false;
+    };
+
+    // Helper to setup touch/mouse handlers for movement buttons
+    function setupButtonHandlers(button, direction) {
+        // Touch events
+        button.addEventListener('touchstart', (e) => { e.preventDefault(); startMove(direction); }, { passive: false });
+        button.addEventListener('touchend', (e) => { e.preventDefault(); stopMove(direction); });
+        button.addEventListener('touchcancel', (e) => { e.preventDefault(); stopMove(direction); });
+
+        // Mouse events
+        button.addEventListener('mousedown', () => startMove(direction));
+        button.addEventListener('mouseup', () => stopMove(direction));
+        button.addEventListener('mouseleave', () => stopMove(direction));
+    }
+
+    setupButtonHandlers(moveLeftButton, 'left');
+    setupButtonHandlers(moveRightButton, 'right');
+
+    // --- Event Listeners ---
+
+    // 啟動按鈕
+    startButton.addEventListener('click', startGame);
+    restartButton.addEventListener('click', startGame);
+
+    // 瞄準和射擊事件 (支持滑鼠和觸摸)
+    canvas.addEventListener('mousemove', handleMouseMove);
+    canvas.addEventListener('touchmove', handleMouseMove);
+    canvas.addEventListener('click', handleClick);
+    canvas.addEventListener('touchstart', handleClick);
+
+
+    // 初始狀態：顯示開始畫面
+    window.onload = () => {
+        // 在視窗載入時，確保 player 已經初始化
+        player.draw();
+        updateScoreDisplay();
+        updateLivesDisplay();
+        
+        // 確保開始/結束畫面正確覆蓋 Canvas
+        const gameContainer = document.getElementById('game-container');
+        const updateScreenPosition = () => {
+            const rect = canvas.getBoundingClientRect();
+            // 必須使用 game-container 的位置來定位，因為 startScreen 是 absolute
+            const containerRect = gameContainer.getBoundingClientRect();
+
+            startScreen.style.width = `${CANVAS_WIDTH}px`;
+            startScreen.style.height = `${CANVAS_HEIGHT}px`;
+            startScreen.style.top = `${containerRect.top + 20 + 10 + 44}px`; // 20px padding + 10px margin-bottom + 44px H1 + info-panel
+            startScreen.style.left = `${containerRect.left + 20}px`; // 20px padding
+            
+            gameOverScreen.style.width = startScreen.style.width;
+            gameOverScreen.style.height = startScreen.style.height;
+            gameOverScreen.style.top = startScreen.style.top;
+            gameOverScreen.style.left = startScreen.style.left;
+        };
+
+        // 首次定位和監聽 resize 以確保響應性
+        updateScreenPosition();
+        window.addEventListener('resize', updateScreenPosition);
+    };
+
+</script>
+
+</body>
+</html>
